@@ -50,6 +50,29 @@ class MyHTMLParser(HTMLParser):
                 self.theoutline.append("     " + indent + self.thetag)
 
 
+class LinkParser(HTMLParser):
+    """Collect internal references and targets from complete start tags."""
+
+    def __init__(self):
+        super().__init__()
+        self.links = []
+        self.targets = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "meta":
+            return
+        line = self.getpos()[0]
+        attrs = dict(attrs)
+        href = attrs.get("href")
+        if href and href.startswith("#"):
+            self.links.append((href[1:], line - 1))  # doResolve uses zero-based offsets
+
+        # An anchor may give the same target in both id and name.
+        for target in dict.fromkeys((attrs.get("id"), attrs.get("name"))):
+            if target is not None:
+                self.targets.append((target, line))
+
+
 class Pphtml:
     """
     main class for pphtml
@@ -672,17 +695,12 @@ class Pphtml:
          value=line number the link occurs (or numbers)
         """
         r = []
-        link_count = 0
-        for i, line in enumerate(self.wb):
-            therefs = re.findall(r'href\s*=\s*["\']#(.*?)["\']', line)
-            for theref in therefs:
-                link_count += 1
-                tgt = theref
-                # have a link. put it in links map
-                if tgt in self.links:
-                    self.links[tgt] = "{} {}".format(self.links[tgt], i)
-                else:
-                    self.links[tgt] = "{}".format(i)
+        link_count = len(self.link_parser.links)
+        for tgt, i in self.link_parser.links:
+            if tgt in self.links:
+                self.links[tgt] = "{} {}".format(self.links[tgt], i)
+            else:
+                self.links[tgt] = "{}".format(i)
 
         r.append(
             "[info] file has {} internal links to {} expected targets".format(
@@ -699,37 +717,11 @@ class Pphtml:
         """
         r = []
         reported = False
-        id_count = 0
-        for i, line in enumerate(self.wb):
-            if "<meta" in line:
-                continue
-            theids = re.findall(r'id\s*=\s*["\'](.*?)["\']', line)
-            for theid in theids:
-                id_count += 1
-                # have a link. put it in links map
-                # format is self.targets["ch1"] = "214"
-                # says the target "ch1" is on line "214"
-                # if the target "ch1" is on multiple lines,
-                # self.targets["ch1"] = "214 378"
-                if theid in self.targets:
-                    self.targets[theid] = "{} {}".format(self.targets[theid], i)
-                else:
-                    self.targets[theid] = "{}".format(i)
-
-        # allow name='' as an alternate to id=''
-        for i, line in enumerate(self.wb):
-            if "<meta" in line:
-                continue
-            theids = re.findall(r'name\s*=\s*["\'](.*?)["\']', line)
-            for theid in theids:
-                if theid in self.targets:
-                    # the id might already be in the map if it's there from an id=
-                    # it's common: id='ch1" name='ch1'
-                    # if it's a target on the same line, ignore it.
-                    if str(i) not in self.targets[theid]:
-                        self.targets[theid] = "{} {}".format(self.targets[theid], i)
-                else:
-                    self.targets[theid] = "{}".format(i)
+        for target, i in self.link_parser.targets:
+            if target in self.targets:
+                self.targets[target] = "{} {}".format(self.targets[target], i)
+            else:
+                self.targets[target] = "{}".format(i)
 
         for k, v in self.targets.items():
             # if there is a space then we have multiple targets, which is an error
@@ -799,6 +791,10 @@ class Pphtml:
         self.ap("")
         t = "link tests"
         self.ap("----- {} ".format(t) + "-" * (73 - len(t)))
+
+        self.link_parser = LinkParser()
+        self.link_parser.feed(self.wbuf)
+        self.link_parser.close()
 
         self.cleanExt()
         self.linkToCover()
