@@ -628,12 +628,13 @@ class Pphtml:
         r2 = []
         reported = False
         for k, v in self.links.items():
-            t = v.split(" ")  # look for multiple lines with same target
-            if len(t) >= 2:
+            lines = dict.fromkeys(v.split())
+            if len(lines) >= 2:
                 if not reported:
                     r2.append("[☰warn☷] identical targets from multiple lines")
                     reported = True
-                r2.append("  {} linked from lines {}".format(k, v))
+                numbers = " ".join(str(int(i) + 1) for i in lines)
+                r2.append(f"  {k} linked from lines {numbers}")
         if len(r2) > 5:
             r.append(
                 "[info] file appears to have an index. not reporting reused targets"
@@ -802,8 +803,8 @@ class Pphtml:
 
         self.cleanExt()
         self.linkToCover()
-        self.linkCounts()
         self.findLinks()
+        self.linkCounts()
         self.findTargets()
         self.doResolve()
 
