@@ -242,7 +242,7 @@ class Pphtml:
                 r[0] = re.sub("pass", "☰FAIL☷", r[0])
         self.apl(r)
 
-    def allImagesUsed(self):
+    def allImagesUsed(self, lines):
         """
         verify all images in the HTML folder used in the HTML
         """
@@ -254,7 +254,7 @@ class Pphtml:
             t = fdata.split("|")[0]
             count_images += 1
             isUsed = False
-            for line in self.wb:
+            for line in lines:
                 if t in line:
                     count_references += 1
                     isUsed = True
@@ -265,13 +265,13 @@ class Pphtml:
         r[0] = r[0] + " ({} images)".format(count_images)
         self.apl(r)
 
-    def allTargetsAvailable(self):
+    def allTargetsAvailable(self, lines):
         """
         verify all target images in HTML available in images folder
         """
         r = ["[pass] all target images in HTML available in images folder"]
 
-        for line in self.wb:
+        for line in lines:
             m = re.search(r"[\p{L}-_\d]+\.(jpg|jpeg|png|svg)", line)
             if m:
                 filename = m[0]
@@ -428,8 +428,16 @@ class Pphtml:
         ]
 
         self.scanImages()
-        self.allImagesUsed()
-        self.allTargetsAvailable()
+        # Alt text can mention filenames without referencing those images.
+        # Preserve line breaks for the line-by-line filename checks.
+        lines = re.sub(
+            r"""\salt\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""",
+            lambda m: " " + "\n" * m[0].count("\n"),
+            self.wbuf,
+            flags=re.IGNORECASE,
+        ).splitlines()
+        self.allImagesUsed(lines)
+        self.allTargetsAvailable(lines)
         self.allImages200k()
         self.coverImage()
         self.otherImage()
