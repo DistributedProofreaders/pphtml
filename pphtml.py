@@ -1357,9 +1357,9 @@ class Pphtml:
             s = s.replace(",", " ")  # splits h1,h2,h3 {}
             utmp = s.split(" ")  # splits .linegroup .group
             for u00 in utmp:
-                # classes that are not pseudo-classes
-                if u00.startswith(".") and ":" not in u00:
-                    self.udefcss[u00[1:]] = 1
+                # Keep the class name before a pseudo-class or pseudo-element.
+                if u00.startswith("."):
+                    self.udefcss[u00[1:].partition(":")[0]] = 1
 
     def resolve_CSS(self):
         """
