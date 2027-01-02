@@ -22,6 +22,24 @@ import regex as re  # for unicode support  (pip install regex)
 import roman  # for pphtml
 
 
+class ImageAltParser(HTMLParser):
+    """Locate image filename warnings even when an img tag spans lines."""
+
+    def __init__(self):
+        super().__init__()
+        self.missing = 0
+        self.filename_lines = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "img":
+            return
+        attributes = dict(attrs)
+        if "alt" not in attributes:
+            self.missing += 1
+        elif re.search(r"\b[\w-]+\.(?:jpe?g|png|svg)\b(?!\.\w)", attributes["alt"] or "", re.I):
+            self.filename_lines.append(self.getpos()[0])
+
+
 class MyHTMLParser(HTMLParser):
 
     def __init__(self):
@@ -1151,7 +1169,10 @@ class Pphtml:
         all img tags get evaluated for alt behavior
         """
         r = ["[pass] image alt tag tests"]
-        alt_is_missing = 0
+        parser = ImageAltParser()
+        parser.feed(self.wbuf)
+        parser.close()
+        alt_is_missing = parser.missing
         alt_is_empty = 0
         alt_is_blank = 0
         alt_is_text = 0
@@ -1163,9 +1184,6 @@ class Pphtml:
                 while j < len(self.wb) and not line.endswith(">"):
                     line = line + " " + self.wb[j]
                     j += 1
-                a01 = re.findall(r"alt=", line)
-                if not a01:
-                    alt_is_missing += 1
                 a01 = re.findall(r"alt\s*=\s*['\"]['\"]", line)
                 alt_is_empty += len(a01)
                 a02 = re.findall(r"alt\s*=\s*['\"]\s+['\"]", line)
@@ -1182,6 +1200,10 @@ class Pphtml:
         if alt_is_blank > 0:
             r[0] = re.sub("pass", "☰FAIL☷", r[0])
             r.append("       some images have non-empty blank alt tags")
+        if parser.filename_lines:
+            r[0] = re.sub("pass", "☰warn☷", r[0])
+            for line in parser.filename_lines:
+                r.append(f"       image filename in alt text on line {line}. Use a description instead.")
         if maxalttextlen >= 10:
             r[0] = re.sub("pass", "☰warn☷", r[0])
             r.append("       alt text too long ({} chars)".format(maxalttextlen))
