@@ -22,6 +22,36 @@ import regex as re  # for unicode support  (pip install regex)
 import roman  # for pphtml
 
 
+class ImageAltParser(HTMLParser):
+    """Keep img alt text separate from file references, including across lines."""
+
+    def __init__(self):
+        super().__init__()
+        self.images = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "img":
+            self.images.append((self.getpos(), self.get_starttag_text(), dict(attrs)))
+
+    def reference_lines(self, text):
+        # Scan whole attributes so an " alt=" inside src or title stays intact.
+        attribute = re.compile(r"""\s([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""")
+        starts = [0] + [m.end() for m in re.finditer("\n", text)]
+        parts = []
+        cursor = 0
+        for (line, column), raw, attrs in self.images:
+            if not attrs.get("alt"):
+                continue
+            offset = starts[line - 1] + column
+            for match in attribute.finditer(raw):
+                if match[1].lower() == "alt":
+                    parts.append(text[cursor:offset + match.start(2)])
+                    parts.append(" " + "\n" * match[2].count("\n"))
+                    cursor = offset + match.end(2)
+        parts.append(text[cursor:])
+        return "".join(parts).splitlines()
+
+
 class MyHTMLParser(HTMLParser):
 
     def __init__(self):
@@ -127,6 +157,9 @@ class Pphtml:
             self.fatal("loadFile: cannot open source file {}".format(self.srcfile))
         self.wb = self.wbuf.split("\n")
         self.wb = [s.rstrip() for s in self.wb]
+        self.image_alts = ImageAltParser()
+        self.image_alts.feed(self.wbuf)
+        self.image_alts.close()
 
         self.wb.append("")  # ensure file end
         while empty.match(self.wb[-1]):
@@ -242,7 +275,7 @@ class Pphtml:
                 r[0] = re.sub("pass", "☰FAIL☷", r[0])
         self.apl(r)
 
-    def allImagesUsed(self):
+    def allImagesUsed(self, lines):
         """
         verify all images in the HTML folder used in the HTML
         """
@@ -254,7 +287,7 @@ class Pphtml:
             t = fdata.split("|")[0]
             count_images += 1
             isUsed = False
-            for line in self.wb:
+            for line in lines:
                 if t in line:
                     count_references += 1
                     isUsed = True
@@ -265,13 +298,13 @@ class Pphtml:
         r[0] = r[0] + " ({} images)".format(count_images)
         self.apl(r)
 
-    def allTargetsAvailable(self):
+    def allTargetsAvailable(self, lines):
         """
         verify all target images in HTML available in images folder
         """
         r = ["[pass] all target images in HTML available in images folder"]
 
-        for line in self.wb:
+        for line in lines:
             m = re.search(r"[\p{L}-_\d]+\.(jpg|jpeg|png|svg)", line)
             if m:
                 filename = m[0]
@@ -428,8 +461,9 @@ class Pphtml:
         ]
 
         self.scanImages()
-        self.allImagesUsed()
-        self.allTargetsAvailable()
+        lines = self.image_alts.reference_lines(self.wbuf)
+        self.allImagesUsed(lines)
+        self.allTargetsAvailable(lines)
         self.allImages200k()
         self.coverImage()
         self.otherImage()
@@ -1143,37 +1177,39 @@ class Pphtml:
         all img tags get evaluated for alt behavior
         """
         r = ["[pass] image alt tag tests"]
+        filename_lines = []
         alt_is_missing = 0
         alt_is_empty = 0
         alt_is_blank = 0
         alt_is_text = 0
         maxalttext = ""
         maxalttextlen = 0
-        for i, line in enumerate(self.wb):
-            if "<img" in line:
-                j = i + 1
-                while j < len(self.wb) and not line.endswith(">"):
-                    line = line + " " + self.wb[j]
-                    j += 1
-                a01 = re.findall(r"alt=", line)
-                if not a01:
-                    alt_is_missing += 1
-                a01 = re.findall(r"alt\s*=\s*['\"]['\"]", line)
-                alt_is_empty += len(a01)
-                a02 = re.findall(r"alt\s*=\s*['\"]\s+['\"]", line)
-                alt_is_blank += len(a02)
-                a03 = re.findall(r"alt\s*=\s*(['\"])([^\1]+)\1", line)
-                alt_is_text += len(a03)
-                for t in a03:
-                    if len(t) > maxalttextlen:
-                        maxalttextlen = len(t)
-                        maxalttext = t
+        for (line, _), raw, attrs in self.image_alts.images:
+            if "alt" not in attrs:
+                alt_is_missing += 1
+            elif not attrs["alt"]:
+                alt_is_empty += 1
+            elif attrs["alt"].isspace():
+                alt_is_blank += 1
+            else:
+                alt_is_text += 1
+                if re.search(r"\b[\w-]+\.(?:jpe?g|png|svg)\b(?!\.\w)", attrs["alt"], re.I):
+                    filename_lines.append(line)
+            # Keep the existing length check separate from the filename warning.
+            for t in re.findall(r"alt\s*=\s*(['\"])([^\1]+)\1", raw):
+                if len(t) > maxalttextlen:
+                    maxalttextlen = len(t)
+                    maxalttext = t
         if alt_is_missing > 0:
             r[0] = re.sub("pass", "☰FAIL☷", r[0])
             r.append("       some images have no alt tag")
         if alt_is_blank > 0:
             r[0] = re.sub("pass", "☰FAIL☷", r[0])
             r.append("       some images have non-empty blank alt tags")
+        if filename_lines:
+            r[0] = re.sub("pass", "☰warn☷", r[0])
+            for line in filename_lines:
+                r.append(f"       image filename in alt text on line {line}. Use a description instead.")
         if maxalttextlen >= 10:
             r[0] = re.sub("pass", "☰warn☷", r[0])
             r.append("       alt text too long ({} chars)".format(maxalttextlen))
